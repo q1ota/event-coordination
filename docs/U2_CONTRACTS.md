@@ -107,7 +107,7 @@
 ```powershell
 python -m pip install .
 python -m examples.u2_registration
-python -m unittest discover -v
+python -m unittest tests.test_registration tests.test_authorization tests.test_scopes tests.test_admission tests.test_identity_integration tests.test_age_policy tests.test_bootstrap tests.test_gateway tests.test_consent tests.test_parental tests.test_privacy tests.test_chat_access -v
 ```
 
-Демонстрация использует искусственные данные и временную базу. Тесты охватывают регистрацию, роли, области, допуск, интеграцию У1, возраст, bootstrap, gateway, согласия, электронную форму, очистку и доступ к чатам. Фактические результаты фиксируются в PR после запуска. Условия рабочего запуска и обязанности интеграторов приведены в [U2_INTEGRATION.md](U2_INTEGRATION.md).
+Демонстрация использует искусственные данные и временную базу. Тесты охватывают регистрацию, роли, области, допуск, интеграцию У1, возраст, bootstrap, gateway, согласия, электронную форму, очистку и доступ к чатам. Настройки и примеры подключения приведены в [U2_INTEGRATION.md](U2_INTEGRATION.md).
