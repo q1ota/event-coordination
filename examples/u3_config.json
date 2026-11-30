@@ -1,0 +1,22 @@
+{
+  "review_enabled": true,
+  "ages": {"minors_enabled": false},
+  "draft_retention_days": 30,
+  "territories": [
+    {"id": "kazan", "region": "Республика Татарстан", "locality": "Казань"}
+  ],
+  "directions": [
+    {"id": "education", "name": "Образование"},
+    {"id": "culture", "name": "Культура"}
+  ],
+  "consents": {
+    "rules": {"version": "demo-1", "text": "Тестовые правила: используйте вымышленные анкеты и соблюдайте порядок стендовой проверки."},
+    "personal_data": {"version": "demo-1", "text": "Текст для стенда: введите только вымышленные сведения. Анкета сохраняется в тестовой базе SQLite."},
+    "parental": {"version": "demo-1", "text": "Тестовая форма для проверки последовательности подтверждений с вымышленными данными."}
+  },
+  "chats": [
+    {"kind": "coordination", "scope_id": "", "title": "Координация (стенд)"},
+    {"kind": "territory", "scope_id": "kazan", "title": "Казань (стенд)"},
+    {"kind": "council", "scope_id": "education", "title": "Совет по образованию (стенд)"}
+  ]
+}

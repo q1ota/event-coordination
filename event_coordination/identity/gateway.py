@@ -11,8 +11,9 @@ from .models import Role
 from .registration import RegistrationService
 from .repository import IdentityRepository
 from .scopes import ScopePolicy
-from .consent import ConsentService
+from .consent import ConsentService, published_versions
 from .parental import ParentalPolicyService, ElectronicParentalConsent
+from ..validation import pagination
 
 
 class IdentityGateway:
@@ -58,6 +59,63 @@ class IdentityGateway:
 
     def get_my_profile(self, sender_id: int, /):
         return self._registration.get_profile(self._own_id(sender_id))
+
+    def registration_catalogs(self):
+        """Public registration choices, without user or chat data."""
+        with self._repository.transaction() as db:
+            territories = db.execute(
+                "SELECT id,region,locality FROM territories ORDER BY region,locality"
+            ).fetchall()
+            directions = db.execute("SELECT id,name FROM directions ORDER BY name").fetchall()
+            return (
+                {row["id"]: f'{row["region"]}, {row["locality"]}' for row in territories},
+                {row["id"]: row["name"] for row in directions},
+            )
+
+    def missing_my_consents(self, sender_id: int, /) -> tuple[str, ...]:
+        user_id = self._own_id(sender_id)
+        with self._repository.transaction() as db:
+            accepted = {(row["consent_type"], row["version"]) for row in db.execute(
+                "SELECT consent_type,version FROM consents WHERE user_id=? AND revoked_at IS NULL",
+                (user_id,),
+            )}
+            return tuple(kind for kind, version in published_versions(db).items()
+                         if (kind, version) not in accepted)
+
+    def pending_registrations(self, sender_id: int, /, *, limit=10, offset=0):
+        actor = self.resolve_actor(sender_id)
+        pagination(limit, offset)
+        with self._repository.transaction() as db:
+            self._admission._require_reviewer(db, actor, "")
+            return [dict(row) for row in db.execute("""
+                SELECT u.id, u.display_name FROM users u
+                 WHERE u.status='pending' AND u.id<>?
+                 ORDER BY u.updated_at,u.id LIMIT ? OFFSET ?
+            """, (actor, limit, offset))]
+
+    def pending_parental_reviews(self, sender_id: int, /, *, limit=10, offset=0):
+        actor = self.resolve_actor(sender_id)
+        pagination(limit, offset)
+        with self._repository.transaction() as db:
+            self._admission._require_reviewer(db, actor, "")
+            return [dict(row) for row in db.execute("""
+                SELECT p.id, u.display_name FROM parental_consents p
+                  JOIN parental_invitations i ON i.consent_id=p.id
+                  JOIN users u ON u.id=p.user_id
+                  JOIN identity_parental_policy v ON v.version=p.version
+                 WHERE p.status='pending' AND i.submitted_at IS NOT NULL
+                   AND p.user_id<>? AND i.parent_sender<>?
+                 ORDER BY i.submitted_at,p.id LIMIT ? OFFSET ?
+            """, (actor, sender_id, limit, offset))]
+
+    def registration_review_details(self, sender_id: int, /, *, target_id: str):
+        actor = self.resolve_actor(sender_id)
+        with self._repository.transaction() as db:
+            self._admission._require_reviewer(db, actor, target_id)
+            profile = self._registration._get_profile(db, target_id)
+            if profile.status != "pending":
+                raise ValueError("Registration is no longer pending")
+            return profile
 
     def update_my_profile(self, sender_id: int, /, *, display_name: str,
                           territory_id: str, birth_date: date,
