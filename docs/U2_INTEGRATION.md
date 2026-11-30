@@ -65,6 +65,11 @@ access = ChatAccessService(repo, event_member=U1EventMembership(store))
 | `grant_role` | target_id, role, scope_id (по умолчанию пустой), reason | ID назначения |
 | `revoke_role` | target_id, role, scope_id (по умолчанию пустой), reason | bool |
 | `list_my_roles` | — | Назначения ролей |
+| `missing_my_consents` | — | Типы обязательных согласий, которые нужно принять |
+| `pending_registrations`, `pending_parental_reviews` | limit, offset | Очереди для уполномоченного координатора при включённом рассмотрении |
+| `registration_review_details` | target_id | Анкета на рассмотрении для уполномоченного координатора |
+
+`registration_catalogs()` возвращает справочники территорий и направлений для форм. Запуск и проверка диалогов описаны в [документации У3](U3_BOT.md).
 
 Обязательные согласия показываются раздельно, с действующими утвержденными
 текстами и версиями, до соответствующего подтверждения. Пользователю с
