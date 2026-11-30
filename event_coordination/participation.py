@@ -1,11 +1,22 @@
 from .contracts import Receipt
 from .errors import Conflict, Forbidden, NotFound, ValidationError
-from .service import Context, Service, require_working
+from .service import Context, Service, WORKING_STATES, require_working
 from .storage import bump_event, emit, event_row, record
 from .validation import pagination, text, version
 
 
 class ParticipationService(Service):
+    def join_version(self, actor_id: str, event_id: str) -> int:
+        """Read the version for a join confirmation without exposing event details."""
+        event_id = text(event_id, "event_id")
+        with self.store.transaction() as db:
+            ctx = Context(db, self.directory, actor_id)
+            event = event_row(db, event_id)
+            member = ctx.membership(event_id, actor_id)
+            if event["status"] not in WORKING_STATES or (member and member["status"] == "removed"):
+                raise NotFound("Event not available")
+            return event["version"]
+
     def request_join(
         self, actor_id: str, request_id: str, event_id: str, *, expected_version: int,
     ) -> Receipt:
