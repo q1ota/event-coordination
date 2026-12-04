@@ -34,6 +34,8 @@ class GroupBotMethodTest(TestCase):
             "revokeChatInviteLink": True,
             "banChatMember": True,
             "unbanChatMember": True,
+            "approveChatJoinRequest": True,
+            "declineChatJoinRequest": True,
             "restrictChatMember": True,
         })
         self.bot = GroupBot(self.client)
@@ -47,12 +49,15 @@ class GroupBotMethodTest(TestCase):
         self.bot.revoke_chat_invite_link(-1001, "https://t.me/+abc")
         self.bot.ban_chat_member(-1001, 42)
         self.bot.unban_chat_member(-1001, 42)
+        self.bot.approve_chat_join_request(-1001, 42)
+        self.bot.decline_chat_join_request(-1001, 42)
         self.bot.restrict_chat_member(-1001, 42, {"can_send_messages": False})
         names = [name for name, *_ in self.client.calls]
         self.assertEqual(names, [
             "getMe", "getChat", "getChatAdministrators", "getChatMember",
             "createChatInviteLink", "revokeChatInviteLink", "banChatMember",
-            "unbanChatMember", "restrictChatMember",
+            "unbanChatMember", "approveChatJoinRequest", "declineChatJoinRequest",
+            "restrictChatMember",
         ])
         self.assertNotIn("getUpdates", names)
         self.assertEqual(
@@ -109,6 +114,15 @@ class GroupBotMethodTest(TestCase):
         client.call = Mock(return_value={"id": 10, "username": "demo_bot"})
         self.assertEqual(GroupBot(client).get_me()["username"], "demo_bot")
         client.call.assert_called_once_with("getMe")
+
+    def test_set_chat_permissions_uses_client_call(self):
+        self.client.results["setChatPermissions"] = True
+        permissions = {"can_send_messages": False, "can_invite_users": False}
+        self.bot.set_chat_permissions(-1001, permissions)
+        self.assertEqual(self.client.calls[-1][0], "setChatPermissions")
+        self.assertEqual(self.client.calls[-1][1], {"chat_id": -1001, "permissions": permissions})
+        self.assertNotIn("getUpdates", [name for name, *_ in self.client.calls])
+        self.assertNotIn("deleteChatHistory", [name for name, *_ in self.client.calls])
 
 
 class TokenTest(TestCase):

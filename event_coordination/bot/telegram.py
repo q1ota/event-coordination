@@ -3,6 +3,7 @@ import json
 import logging
 import re
 from collections.abc import Mapping
+from threading import Event, Lock, Thread
 from time import sleep
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
@@ -13,9 +14,10 @@ LOG = logging.getLogger(__name__)
 
 
 class TelegramError(Exception):
-    def __init__(self, status, retry_after=0):
+    def __init__(self, status, retry_after=0, description=""):
         self.status = status
         self.retry_after = retry_after
+        self.description = description if isinstance(description, str) else ""
         super().__init__(f"Telegram Bot API status {status}")
 
 
@@ -97,8 +99,12 @@ class TelegramClient:
                 return payload["result"]
             code = payload.get("error_code", status)
             delay = object_value(payload.get("parameters")).get("retry_after", 0)
-            raise TelegramError(code if type(code) is int else status,
-                                delay if type(delay) is int and delay > 0 else 0)
+            description = payload.get("description", "")
+            raise TelegramError(
+                code if type(code) is int else status,
+                delay if type(delay) is int and delay > 0 else 0,
+                description if isinstance(description, str) else "",
+            )
         raise TelegramError(status)
 
     def send(self, sender_id, reply, *, message_id=None):
@@ -119,7 +125,9 @@ class TelegramClient:
             self.call("sendMessage", params)
 
 
-def deliver_update(client, assistant, bot_id, update):
+def deliver_update(client, assistant, bot_id, update, *, join_handler=None):
+    if join_handler is not None and join_handler.handle(update) is not None:
+        return
     parsed = private_update(update, bot_id)
     if parsed is None:
         return
@@ -138,24 +146,74 @@ def deliver_update(client, assistant, bot_id, update):
             raise
 
 
-def poll(client, assistant, bot_id):
+class TickScheduler:
+    """Run one in-process tick loop. Skips a beat if the previous tick is still running."""
+
+    def __init__(self, tick, *, wait=1.0):
+        self._tick = tick
+        self._wait = wait if isinstance(wait, (int, float)) and wait > 0 else 1.0
+        self._stop = Event()
+        self._busy = Lock()
+        self._thread = None
+
+    @property
+    def alive(self) -> bool:
+        thread = self._thread
+        return thread is not None and thread.is_alive()
+
+    def start(self):
+        if self._tick is None or self._thread is not None:
+            return self
+        self._thread = Thread(target=self._loop, name="u4-tick", daemon=True)
+        self._thread.start()
+        return self
+
+    def stop(self, timeout=5):
+        self._stop.set()
+        thread = self._thread
+        if thread is not None:
+            thread.join(timeout=timeout)
+        self._thread = None
+
+    def _loop(self):
+        while not self._stop.is_set():
+            if self._busy.acquire(blocking=False):
+                try:
+                    self._tick()
+                except Exception:
+                    LOG.exception("Background tick failed")
+                finally:
+                    self._busy.release()
+            if self._stop.wait(timeout=self._wait):
+                break
+
+
+def poll(client, assistant, bot_id, *, join_handler=None, tick=None, tick_wait=1.0):
     offset = None
     delay = 1
-    while True:
-        try:
-            params = {"timeout": 30, "allowed_updates": ["message", "callback_query"]}
-            if offset is not None:
-                params["offset"] = offset
-            updates = client.call("getUpdates", params, timeout=40)
-            for update in updates:
-                deliver_update(client, assistant, bot_id, update)
-                offset = update["update_id"] + 1
-            if not updates:
-                offset = None
-            delay = 1
-        except TelegramError as exc:
-            if exc.status in {400, 401, 404, 409}:
-                raise
-            LOG.warning("Telegram Bot API status %s. Повтор запроса после паузы.", exc.status)
-            sleep(max(exc.retry_after, delay))
-            delay = min(30, delay * 2)
+    scheduler = TickScheduler(tick, wait=tick_wait).start() if tick is not None else None
+    try:
+        while True:
+            try:
+                allowed = ["message", "callback_query"]
+                if join_handler is not None:
+                    allowed = ["message", "callback_query", "chat_join_request"]
+                params = {"timeout": 30, "allowed_updates": allowed}
+                if offset is not None:
+                    params["offset"] = offset
+                updates = client.call("getUpdates", params, timeout=40)
+                for update in updates:
+                    deliver_update(client, assistant, bot_id, update, join_handler=join_handler)
+                    offset = update["update_id"] + 1
+                if not updates:
+                    offset = None
+                delay = 1
+            except TelegramError as exc:
+                if exc.status in {400, 401, 404, 409}:
+                    raise
+                LOG.warning("Telegram Bot API status %s. Повтор запроса после паузы.", exc.status)
+                sleep(max(exc.retry_after, delay))
+                delay = min(30, delay * 2)
+    finally:
+        if scheduler is not None:
+            scheduler.stop()

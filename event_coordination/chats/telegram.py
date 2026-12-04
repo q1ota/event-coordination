@@ -107,6 +107,18 @@ class GroupBot:
             },
         )
 
+    def approve_chat_join_request(self, chat_id, user_id):
+        return self.client.call(
+            "approveChatJoinRequest",
+            {"chat_id": _chat_id(chat_id), "user_id": _user_id(user_id)},
+        )
+
+    def decline_chat_join_request(self, chat_id, user_id):
+        return self.client.call(
+            "declineChatJoinRequest",
+            {"chat_id": _chat_id(chat_id), "user_id": _user_id(user_id)},
+        )
+
     def restrict_chat_member(self, chat_id, user_id, permissions):
         if not isinstance(permissions, dict):
             raise ValidationError("permissions must be an object")
@@ -117,6 +129,15 @@ class GroupBot:
                 "user_id": _user_id(user_id),
                 "permissions": permissions,
             },
+        )
+
+    def set_chat_permissions(self, chat_id, permissions):
+        """Default member permissions. Does not delete history or members."""
+        if not isinstance(permissions, dict):
+            raise ValidationError("permissions must be an object")
+        return self.client.call(
+            "setChatPermissions",
+            {"chat_id": _chat_id(chat_id), "permissions": permissions},
         )
 
     def inspect(self, chat_id) -> BotChatInspection:

@@ -23,7 +23,17 @@ python -m unittest tests.test_bot -v
 python -m examples.u3_local
 ```
 
-Для запуска с тестовым Telegram-токеном используйте `python -m event_coordination.bot --config examples/u3_config.json --data-dir data/u3-demo`. Настройка токена, назначение первого координатора и проверка сценариев приведены в [инструкции У3](docs/U3_BOT.md).
+Для запуска с тестовым Telegram-токеном задайте переменную окружения `TELEGRAM_BOT_TOKEN` (процесс помощника не читает токен из JSON) и выполните `python -m event_coordination.bot --config examples/u3_config.json --data-dir data/u3-demo`. Настройка токена, назначение первого координатора и проверка сценариев приведены в [инструкции У3](docs/U3_BOT.md).
+
+Привязка закрытых групп и ручное обслуживание У4:
+
+```powershell
+python -m event_coordination.chats --data-dir data/u3-demo init
+python -m event_coordination.chats --config examples/u4_config.json inspect --chat-id=-1001234567890
+python -m event_coordination.chats --config examples/u4_config.json --data-dir data/u3-demo bind --kind coordination --scope-id "" --chat-id=-1001234567890
+```
+
+CLI У4 не вызывает `getUpdates`. Фоновые задачи идут через `TickScheduler` в процессе помощника. Схема `chats.sqlite`, интервалы, статусы архива и полный список команд — в [инструкции У4](docs/U4_CHATS.md).
 
 ## Запуск и проверка У1
 
