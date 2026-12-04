@@ -111,10 +111,11 @@ python -m event_coordination.bot --config examples/u3_config.json --data-dir dat
 
 ## Версия схемы `chats.sqlite`
 
-Реестр версионируется через SQLite `PRAGMA user_version`. Текущая версия — `1`.
+Реестр версионируется через SQLite `PRAGMA user_version`. Текущая версия — `2`.
 
-- Новый файл: применяется `schema.sql`, выставляется `user_version = 1`.
-- Существующий файл без версии (`user_version = 0`, в том числе базы T16–T20 и R1–R3): создаются недостающие таблицы, расширяется CHECK `report_deliveries` (`sending` / `unknown`), добавляется `report_delivery_parts`. Строки не удаляются.
+- Новый файл: применяется `schema.sql`, выставляется `user_version = 2`.
+- Существующий файл версии `1`: в `invite_links` добавляется `creates_join_request`. Уже сохранённые ссылки получают `NULL` (неизвестно), не `1`. Адрес ссылки и остальные строки не меняются.
+- Существующий файл без версии (`user_version = 0`, в том числе базы T16–T20 и R1–R3): создаются недостающие таблицы, расширяется CHECK `report_deliveries` (`sending` / `unknown`), добавляется `report_delivery_parts`. Затем применяется версия 2: у `invite_links` появляется `creates_join_request`, если колонки ещё нет. Строки не удаляются.
 - Файл уже с актуальной версией: повторный `init` и открытие `ChatStore` ничего не меняют.
 - Ошибка миграции откатывает транзакцию: `user_version` не повышается, частичные DDL не остаются.
 - Файл с версией новее кода процесс не открывает и данные не трогает.
@@ -133,7 +134,7 @@ python -m unittest tests.test_chats_telegram tests.test_chats_bind -v
 
 Помощник по-прежнему запускается `python -m event_coordination.bot` и обрабатывает только личные чаты. CLI У4 использует те же методы HTTP-клиента (`TelegramClient.call`) для `getChat` и соседних вызовов. Не запускайте второй long polling к тому же боту: Telegram вернёт 409.
 
-Если в `data-dir/chats.sqlite` есть хотя бы одна привязка, бот берёт список чатов из реестра У4 (`BoundChatDirectory`) вместо JSON `ConfiguredChats`. Ссылка в меню выдаётся через `createChatInviteLink` с заявкой на вступление после повторной проверки `ChatAccessService`. Пока привязок нет, стенд У3 продолжает использовать чаты из конфигурации.
+Если в `data-dir/chats.sqlite` есть хотя бы одна привязка, бот берёт список чатов из реестра У4 (`BoundChatDirectory`) вместо JSON `ConfiguredChats`. Ссылка в меню выдаётся через `createChatInviteLink` с заявкой на вступление после повторной проверки `ChatAccessService`. Ссылка сохраняется и возвращается только если Telegram подтвердил `creates_join_request=true`. Иначе она пользователю не выдаётся и в `invite_links` не записывается. Пока привязок нет, стенд У3 продолжает использовать чаты из конфигурации.
 
 Тот же процесс `getUpdates` принимает `chat_join_request` и передаёт заявку в `JoinRequestHandler`. Перед `approveChatJoinRequest` / `declineChatJoinRequest` доступ проверяется через `ChatAccessService.can_access_sender`. Неизвестный чат и отсутствие права дают отказ. Результат пишется в `join_requests`; успех фиксируется только после ответа Telegram. Повтор того же `update_id` не вызывает второй успешный approve.
 

@@ -97,6 +97,7 @@ CREATE TABLE IF NOT EXISTS invite_links (
     invite_link TEXT NOT NULL,
     created_at TEXT NOT NULL,
     revoked_at TEXT,
+    creates_join_request INTEGER,
     PRIMARY KEY (telegram_chat_id, invite_link)
 );
 CREATE TABLE IF NOT EXISTS chat_archives (

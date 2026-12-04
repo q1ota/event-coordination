@@ -95,9 +95,13 @@ class BoundChatDirectory:
         link = result.get("invite_link") if isinstance(result, dict) else None
         if not isinstance(link, str) or not link.startswith("https://t.me/+"):
             raise ValueError("Telegram did not return a join-request invitation")
+        if not isinstance(result, dict) or result.get("creates_join_request") is not True:
+            raise ValueError("Telegram did not confirm that the invitation requires a join request")
         if not self.access.can_access_sender(sender, chat.kind, chat.scope_id):
             return None
         if self.store.archive_blocks_joins(binding["telegram_chat_id"]):
             return None
-        self.store.record_invite_link(binding["telegram_chat_id"], link)
+        self.store.record_invite_link(
+            binding["telegram_chat_id"], link, creates_join_request=True,
+        )
         return link

@@ -52,7 +52,10 @@ class BoundChatDirectoryTest(TestCase):
                 "status": "administrator", "user": {"id": 10},
                 "can_invite_users": True, "can_restrict_members": True,
             },
-            "createChatInviteLink": {"invite_link": "https://t.me/+allowed"},
+            "createChatInviteLink": {
+                "invite_link": "https://t.me/+allowed",
+                "creates_join_request": True,
+            },
         })
         self.directory = BoundChatDirectory(self.store, self.access, GroupBot(self.client))
 
@@ -129,6 +132,35 @@ class BoundChatDirectoryTest(TestCase):
             self.client.calls[1][1],
             {"chat_id": -1001, "creates_join_request": True},
         )
+        self.assertEqual(self._invite_flag(-1001), 1)
+
+    def test_join_url_rejects_link_that_does_not_require_a_request(self):
+        chat = next(item for item in self.directory.list_chats() if item.kind == ChatKind.COORDINATION)
+        self.client.results["createChatInviteLink"] = {
+            "invite_link": "https://t.me/+direct",
+            "creates_join_request": False,
+        }
+        with self.assertRaises(ValueError) as caught:
+            self.directory.join_url(1001, chat)
+        self.assertIn("join request", str(caught.exception))
+        self.assertNotIn("https://t.me/", str(caught.exception))
+        self.assertEqual(self.store.list_active_invite_links(-1001), [])
+
+    def test_join_url_rejects_link_without_join_request_field(self):
+        chat = next(item for item in self.directory.list_chats() if item.kind == ChatKind.COORDINATION)
+        self.client.results["createChatInviteLink"] = {"invite_link": "https://t.me/+missing"}
+        with self.assertRaises(ValueError) as caught:
+            self.directory.join_url(1001, chat)
+        self.assertIn("join request", str(caught.exception))
+        self.assertEqual(self.store.list_active_invite_links(-1001), [])
+
+    def _invite_flag(self, chat_id):
+        with self.store.transaction() as db:
+            row = db.execute(
+                "SELECT creates_join_request FROM invite_links WHERE telegram_chat_id=?",
+                (chat_id,),
+            ).fetchone()
+        return None if row is None else row["creates_join_request"]
 
     def test_join_url_denied_without_access(self):
         chat = next(item for item in self.directory.list_chats() if item.kind == ChatKind.COORDINATION)
@@ -145,6 +177,7 @@ class BoundChatDirectoryTest(TestCase):
         self.client.results["createChatInviteLink"] = TelegramError(403)
         with self.assertRaises(ValueError):
             self.directory.join_url(1001, chat)
+        self.assertEqual(self.store.list_active_invite_links(-1001), [])
 
     def test_event_member_receives_link_outsider_does_not(self):
         chat = next(item for item in self.directory.list_chats() if item.kind == ChatKind.EVENT)

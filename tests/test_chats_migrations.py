@@ -313,12 +313,14 @@ class ChatMigrationTest(TestCase):
             db.execute("CREATE TABLE should_not_remain (id INTEGER PRIMARY KEY)")
             raise RuntimeError("simulated failure")
 
-        with patch.object(migrations, "SCHEMA_VERSION", 2), patch.object(
-            migrations, "MIGRATIONS", {1: migrations.migrate_v1, 2: boom}
+        steps = dict(migrations.MIGRATIONS)
+        steps[SCHEMA_VERSION + 1] = boom
+        with patch.object(migrations, "SCHEMA_VERSION", SCHEMA_VERSION + 1), patch.object(
+            migrations, "MIGRATIONS", steps
         ):
             with self.assertRaises(Conflict) as caught:
                 ChatStore(self.path)
-        self.assertIn("migration 2 failed", str(caught.exception))
+        self.assertIn(f"migration {SCHEMA_VERSION + 1} failed", str(caught.exception))
         self.assertEqual(_pragma_version(self.path), SCHEMA_VERSION)
         self.assertNotIn("should_not_remain", _tables(self.path))
 
@@ -333,3 +335,51 @@ class ChatMigrationTest(TestCase):
         self.assertIn("99", str(caught.exception))
         self.assertEqual(_pragma_version(self.path), 99)
         self.assertIn("chats", _tables(self.path))
+
+    def test_v1_invite_links_keep_url_and_unknown_join_request_flag(self):
+        _write_schema(self.path, PRE_R1_SCHEMA, version=1)
+        db = sqlite3.connect(self.path)
+        db.execute(
+            """INSERT INTO chats(kind, scope_id, telegram_chat_id, title, bot_id, bound_at)
+               VALUES ('coordination', '', -1001, 'Координация', 10, '2026-01-01T00:00:00+00:00')"""
+        )
+        db.execute(
+            """INSERT INTO invite_links(telegram_chat_id, invite_link, created_at, revoked_at)
+               VALUES (-1001, 'https://t.me/+existing', '2026-01-01T00:00:00+00:00', NULL)"""
+        )
+        db.commit()
+        db.close()
+
+        store = ChatStore(self.path)
+        self.assertEqual(store.schema_version(), SCHEMA_VERSION)
+        probe = sqlite3.connect(self.path)
+        try:
+            row = probe.execute(
+                """SELECT invite_link, revoked_at, creates_join_request
+                   FROM invite_links WHERE telegram_chat_id=-1001"""
+            ).fetchone()
+            columns = [info[1] for info in probe.execute("PRAGMA table_info(invite_links)")]
+        finally:
+            probe.close()
+        self.assertEqual(row[0], "https://t.me/+existing")
+        self.assertIsNone(row[1])
+        self.assertIsNone(row[2])
+        self.assertIn("creates_join_request", columns)
+        self.assertEqual(store.get("coordination", "")["title"], "Координация")
+
+        ChatStore(self.path)
+        repeat = sqlite3.connect(self.path)
+        try:
+            migrations.migrate_v2(repeat)
+        finally:
+            repeat.close()
+        again = sqlite3.connect(self.path)
+        try:
+            flag = again.execute(
+                "SELECT creates_join_request FROM invite_links WHERE telegram_chat_id=-1001"
+            ).fetchone()[0]
+            version = again.execute("PRAGMA user_version").fetchone()[0]
+        finally:
+            again.close()
+        self.assertIsNone(flag)
+        self.assertEqual(version, SCHEMA_VERSION)

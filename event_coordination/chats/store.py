@@ -669,16 +669,20 @@ class ChatStore:
             ).fetchall()
             return [dict(row) for row in rows]
 
-    def record_invite_link(self, telegram_chat_id, invite_link) -> None:
+    def record_invite_link(self, telegram_chat_id, invite_link, *, creates_join_request=None) -> None:
         if type(telegram_chat_id) is not int or telegram_chat_id >= 0:
             raise ValidationError("Telegram group chat_id must be a negative integer")
         if not isinstance(invite_link, str) or not invite_link.startswith("https://t.me/+"):
             raise ValidationError("invite_link is required")
+        if creates_join_request not in {None, True}:
+            raise ValidationError("invite link must require a join request")
+        confirmed = 1 if creates_join_request is True else None
         with self.transaction(write=True) as db:
             db.execute(
-                """INSERT OR IGNORE INTO invite_links(telegram_chat_id, invite_link, created_at, revoked_at)
-                   VALUES (?, ?, ?, NULL)""",
-                (telegram_chat_id, invite_link.strip(), now()),
+                """INSERT OR IGNORE INTO invite_links(
+                       telegram_chat_id, invite_link, created_at, revoked_at, creates_join_request
+                   ) VALUES (?, ?, ?, NULL, ?)""",
+                (telegram_chat_id, invite_link.strip(), now(), confirmed),
             )
 
     def list_active_invite_links(self, telegram_chat_id) -> list[str]:

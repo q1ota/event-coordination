@@ -6,7 +6,7 @@ import sqlite3
 
 from ..errors import Conflict, ValidationError
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 
 _REPORT_DELIVERY_TABLE = """CREATE TABLE report_deliveries (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -71,12 +71,24 @@ def upgrade_report_deliveries(db) -> None:
 
 
 def migrate_v1(db) -> None:
-    """Unversioned files (empty, T16–T20, R1–R3) → current schema. Does not drop user rows."""
+    """Unversioned files (empty, T16–T20, R1–R3) → schema version 1. Does not drop user rows."""
     apply_current_schema(db)
     upgrade_report_deliveries(db)
 
 
-MIGRATIONS = {1: migrate_v1}
+def _has_column(db, table: str, column: str) -> bool:
+    rows = db.execute(f"PRAGMA table_info({table})").fetchall()
+    return any(row[1] == column for row in rows)
+
+
+def migrate_v2(db) -> None:
+    """Record whether a stored invite was confirmed as a join request. NULL means unknown."""
+    if _has_column(db, "invite_links", "creates_join_request"):
+        return
+    db.execute("ALTER TABLE invite_links ADD COLUMN creates_join_request INTEGER")
+
+
+MIGRATIONS = {1: migrate_v1, 2: migrate_v2}
 
 
 def run_migrations(db) -> None:

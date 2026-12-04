@@ -58,7 +58,10 @@ class FakeTelegram:
             "declineChatJoinRequest": True,
             "setChatPermissions": True,
             "restrictChatMember": True,
-            "createChatInviteLink": {"invite_link": "https://t.me/+fresh"},
+            "createChatInviteLink": {
+                "invite_link": "https://t.me/+fresh",
+                "creates_join_request": True,
+            },
             "approveChatJoinRequest": True,
         }
 
