@@ -19,3 +19,4 @@ backups/
 *.db
 *.db-*
 *.egg-info/
+u4.local.json

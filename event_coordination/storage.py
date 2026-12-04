@@ -70,6 +70,34 @@ class Store:
             ).fetchall()
             return [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
 
+    def pending_adapter_messages(self) -> list[dict]:
+        """Unacked U4 topics only: event.completed(report_delivery) and task.help_requested."""
+        collected = []
+        after = 0
+        while True:
+            with self.transaction() as db:
+                rows = db.execute(
+                    """SELECT * FROM outbox
+                       WHERE acknowledged_at IS NULL AND sequence > ?
+                         AND (
+                           topic = 'task.help_requested'
+                           OR (
+                             topic = 'event.completed'
+                             AND json_extract(payload, '$.audience') = 'report_delivery'
+                           )
+                         )
+                       ORDER BY sequence LIMIT 500""",
+                    (after,),
+                ).fetchall()
+            batch = [{**dict(row), "payload": json.loads(row["payload"])} for row in rows]
+            if not batch:
+                break
+            collected.extend(batch)
+            after = batch[-1]["sequence"]
+            if len(batch) < 500:
+                break
+        return collected
+
     def acknowledge_message(self, message_id: str) -> None:
         """Internal worker API; call only after confirmed external success."""
         with self.transaction(write=True) as db:

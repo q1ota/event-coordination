@@ -2,6 +2,16 @@
   "review_enabled": true,
   "ages": {"minors_enabled": false},
   "draft_retention_days": 30,
+  "reconcile_interval_seconds": 3600,
+  "report_delivery_interval_seconds": 60,
+  "chat_archive_interval_seconds": 60,
+  "reminders": {
+    "interval_seconds": 60,
+    "due_soon_hours": 24,
+    "overdue_after_hours": 0,
+    "owner_repeat_hours": 12,
+    "retry_base_seconds": 30
+  },
   "territories": [
     {"id": "kazan", "region": "Республика Татарстан", "locality": "Казань"}
   ],

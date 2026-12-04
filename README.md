@@ -14,6 +14,8 @@
 - [Контракты У1](docs/U1_CONTRACTS.md) — состояния, доступ, повторные команды и подключение модулей.
 - [Интеграция У2](docs/U2_INTEGRATION.md) — регистрация и доступ.
 - [Помощник У3](docs/U3_BOT.md) — запуск, сценарии и проверка.
+- [Чаты У4](docs/U4_CHATS.md) — группы Telegram, заявки, напоминания, доставка итогов и архив рабочего чата.
+- [Итог проверки У4](docs/U4_FINAL_TEST_REPORT.md) — результаты стенда T16–T20 и границы сдачи.
 
 ## Помощник У3
 
@@ -22,7 +24,17 @@ python -m unittest tests.test_bot -v
 python -m examples.u3_local
 ```
 
-Для запуска с тестовым Telegram-токеном используйте `python -m event_coordination.bot --config examples/u3_config.json --data-dir data/u3-demo`. Настройка токена, назначение первого координатора и проверка сценариев приведены в [инструкции У3](docs/U3_BOT.md).
+Для запуска с тестовым Telegram-токеном задайте переменную окружения `TELEGRAM_BOT_TOKEN` (процесс помощника не читает токен из JSON) и выполните `python -m event_coordination.bot --config examples/u3_config.json --data-dir data/u3-demo`. Настройка токена, назначение первого координатора и проверка сценариев приведены в [инструкции У3](docs/U3_BOT.md).
+
+Привязка закрытых групп и ручное обслуживание У4:
+
+```powershell
+python -m event_coordination.chats --data-dir data/u3-demo init
+python -m event_coordination.chats --config examples/u4_config.json inspect --chat-id=-1001234567890
+python -m event_coordination.chats --config examples/u4_config.json --data-dir data/u3-demo bind --kind coordination --scope-id "" --chat-id=-1001234567890
+```
+
+CLI У4 не вызывает `getUpdates`. Фоновые задачи идут через `TickScheduler` в процессе помощника. Схема `chats.sqlite`, интервалы, статусы архива и полный список команд — в [инструкции У4](docs/U4_CHATS.md).
 
 ## Запуск и проверка У1
 
@@ -59,7 +71,7 @@ participants = ParticipationService(store, identity_directory)
 tasks = TaskService(store, identity_directory)
 ```
 
-У3 вызывает сервисы с проверенным внутренним ID пользователя, уникальным ключом команды и актуальной версией объекта. У4 обрабатывает очередь `store.pending_messages()` и подтверждает внешнюю доставку через `store.acknowledge_message(message_id)`. Подробности доступа и повтора приведены в контрактах У1; провайдеры из примера не предназначены для реальных пользователей.
+У3 вызывает сервисы с проверенным внутренним ID пользователя, уникальным ключом команды и актуальной версией объекта. У4 читает только свои темы через `store.pending_adapter_messages()` и подтверждает внешнюю доставку через `store.acknowledge_message(message_id)`. Остальные сообщения outbox остаются у У1. Подробности доступа и повтора приведены в контрактах У1; провайдеры из примера не предназначены для реальных пользователей.
 
 ## Первый командный созвон
 
