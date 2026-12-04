@@ -94,3 +94,39 @@ class StorageTests(DomainCase):
         adapter_ids = {message["message_id"] for message in self.store.pending_adapter_messages()}
         advanced = next(message for message in general if message["topic"] == "event.advanced")
         self.assertNotIn(advanced["message_id"], adapter_ids)
+
+    def test_adapter_messages_paginate_more_than_five_hundred_matches(self):
+        event_id = self.approve().resource_id
+        with self.store.transaction(write=True) as db:
+            for index in range(50):
+                emit(db, "event.advanced", event_id, {"audience": "event_sync", "index": index})
+            for index in range(1200):
+                emit(db, "task.help_requested", event_id, {
+                    "audience": "event_owner", "task_id": f"task-{index}", "note": "Need help",
+                })
+            emit(db, "event.completed", event_id, {
+                "audience": "coordination", "report_id": "ignored",
+            })
+        adapter = self.store.pending_adapter_messages()
+        self.assertEqual(len(adapter), 1200)
+        ids = [message["message_id"] for message in adapter]
+        sequences = [message["sequence"] for message in adapter]
+        self.assertEqual(len(set(ids)), 1200)
+        self.assertEqual(sequences, sorted(sequences))
+        self.assertTrue(all(message["topic"] == "task.help_requested" for message in adapter))
+        self.assertEqual(sequences[500], adapter[500]["sequence"])
+        self.assertGreater(sequences[500], sequences[499])
+        unrelated = [
+            message for message in self.store.pending_messages(limit=100)
+            if message["topic"] == "event.advanced"
+        ]
+        self.assertTrue(unrelated)
+        self.store.acknowledge_message(adapter[0]["message_id"])
+        leftover = self.store.pending_adapter_messages()
+        self.assertEqual(len(leftover), 1199)
+        self.assertNotIn(adapter[0]["message_id"], [message["message_id"] for message in leftover])
+        still_advanced = any(
+            message["topic"] == "event.advanced"
+            for message in self.store.pending_messages(limit=100)
+        )
+        self.assertTrue(still_advanced)

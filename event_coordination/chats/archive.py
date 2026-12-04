@@ -31,6 +31,9 @@ CLOSED_PERMISSIONS = {
 
 OPERATOR_STATUSES = {403}
 RETRY_STATUSES = {0, 429} | set(range(500, 600))
+# Documented Telegram API identifiers only. Unknown 400 is not treated as success.
+_INVITE_GONE_TOKENS = ("INVITE_HASH_EXPIRED", "INVITE_HASH_INVALID")
+_JOIN_REQUEST_GONE_TOKENS = ("HIDE_REQUESTER_MISSING", "USER_ALREADY_PARTICIPANT")
 
 
 def utc_stamp(value: datetime) -> str:
@@ -230,11 +233,13 @@ class ArchiveService:
             try:
                 self.bot.revoke_chat_invite_link(chat_id, invite)
             except TelegramError as exc:
-                if exc.status == 400:
-                    self.store.mark_invite_revoked(chat_id, invite)
-                    continue
                 if exc.status in OPERATOR_STATUSES:
                     return False, "cannot revoke invite links", True
+                if exc.status == 400 and _description_has(exc, _INVITE_GONE_TOKENS):
+                    self.store.mark_invite_revoked(chat_id, invite)
+                    continue
+                if exc.status == 400:
+                    return False, "revokeChatInviteLink rejected", True
                 raise
             self.store.mark_invite_revoked(chat_id, invite)
         return True, None, False
@@ -247,10 +252,12 @@ class ArchiveService:
             try:
                 self.bot.decline_chat_join_request(chat_id, row["telegram_user_id"])
             except TelegramError as exc:
-                if exc.status == 400:
-                    pass
-                elif exc.status in OPERATOR_STATUSES:
+                if exc.status in OPERATOR_STATUSES:
                     return False, "cannot decline join requests", True
+                if exc.status == 400 and _description_has(exc, _JOIN_REQUEST_GONE_TOKENS):
+                    pass
+                elif exc.status == 400:
+                    return False, "declineChatJoinRequest rejected", True
                 else:
                     raise
             self.store.finish_join_request(row["update_id"], status="succeeded")
@@ -302,8 +309,10 @@ class ArchiveService:
             chat = object_value(self.bot.get_chat(chat_id))
         except TelegramError:
             return False
-        permissions = object_value(chat.get("permissions"))
-        return permissions.get("can_send_messages") is False
+        permissions = chat.get("permissions")
+        if not isinstance(permissions, dict):
+            return False
+        return all(permissions.get(key) is False for key in CLOSED_PERMISSIONS)
 
     def _awaiting(self, job, error, flags, delay=None) -> dict:
         wait = delay if delay is not None else min(3600, self.retry_base_seconds * 8)
@@ -325,3 +334,13 @@ class ArchiveService:
 
     def _later(self, seconds: int) -> str:
         return utc_stamp(self._now() + timedelta(seconds=max(1, seconds)))
+
+
+def _error_text(exc) -> str:
+    text = getattr(exc, "description", "")
+    return text.upper() if isinstance(text, str) else ""
+
+
+def _description_has(exc, tokens) -> bool:
+    description = _error_text(exc)
+    return exc.status == 400 and any(token in description for token in tokens)

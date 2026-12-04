@@ -119,9 +119,57 @@ class MembershipReconcilerTest(TestCase):
         self.assertNotIn("banChatMember", [name for name, *_ in self.client.calls])
         self.assertNotIn("getUpdates", [name for name, *_ in self.client.calls])
 
-    def mark_archived(self, event_id, chat_id):
+    def mark_archived(self, event_id, chat_id, status="archived"):
         row = self.store.ensure_chat_archive(event_id=event_id, telegram_chat_id=chat_id)
-        return self.store.finish_chat_archive(row["id"], status="archived", attempted=True)
+        if status == "pending":
+            return row
+        return self.store.finish_chat_archive(row["id"], status=status, attempted=True)
+
+    def user_ids_for(self, method):
+        return [
+            params.get("user_id")
+            for name, params, *_ in self.client.calls
+            if name == method
+        ]
+
+    def bind_coordination(self):
+        self.store.bind(
+            kind=ChatKind.COORDINATION, scope_id="", telegram_chat_id=-1001,
+            title="Координация", bot_id=10,
+        )
+        self.client.results["getChatAdministrators"] = [
+            {"status": "administrator", "user": {"id": 10, "is_bot": True}},
+            {"status": "administrator", "user": {"id": 1002, "is_bot": False}},
+        ]
+
+    def assert_blocking_archive_keeps_members(self, status):
+        event_id = str(uuid4())
+        coordination_id = str(uuid4())
+        self.store.bind(
+            kind=ChatKind.EVENT, scope_id=event_id, telegram_chat_id=-2002,
+            title="Рабочий чат", bot_id=10,
+        )
+        self.bind_coordination()
+        self.remember(-2002, 1002, 21)
+        self.remember(-2002, 10, 22)
+        self.remember(-1001, 1002, 23)
+        self.remember(-1001, 10, 24)
+        self.mark_archived(event_id, -2002, status=status)
+        self.mark_archived(coordination_id, -1001, status=status)
+        self.drop_member()
+        rows = self.reconciler.reconcile()
+        event_rows = [row for row in rows if row["telegram_chat_id"] == -2002]
+        coordination_rows = [row for row in rows if row["telegram_chat_id"] == -1001]
+        self.assertEqual([row["telegram_user_id"] for row in event_rows], [1002])
+        self.assertTrue(all(row["action"] == "keep" for row in event_rows))
+        self.assertEqual([row["telegram_user_id"] for row in coordination_rows], [1002])
+        self.assertTrue(all(row["action"] == "keep" for row in coordination_rows))
+        self.assertEqual(self.user_ids_for("banChatMember"), [])
+        self.assertEqual(self.user_ids_for("unbanChatMember"), [])
+        self.assertEqual(self.store.list_known_members(-2002), [10, 1002])
+        self.assertEqual(self.store.list_known_members(-1001), [10, 1002])
+        self.assertEqual(self.store.get_chat_archive(event_id)["status"], status)
+        self.assertEqual(self.store.get_chat_archive(coordination_id)["status"], status)
 
     def test_known_member_without_access_is_revoked(self):
         self.remember(-1002, 1002, 1)
@@ -199,6 +247,48 @@ class MembershipReconcilerTest(TestCase):
         self.assertNotIn("banChatMember", [name for name, *_ in self.client.calls])
         self.assertNotIn("unbanChatMember", [name for name, *_ in self.client.calls])
         self.assertEqual(self.store.get_chat_archive(event_id)["status"], "archived")
+
+    def test_pending_archive_blocks_member_removal(self):
+        self.assert_blocking_archive_keeps_members("pending")
+
+    def test_in_progress_archive_blocks_member_removal(self):
+        self.assert_blocking_archive_keeps_members("in_progress")
+
+    def test_partially_archived_archive_blocks_member_removal(self):
+        self.assert_blocking_archive_keeps_members("partially_archived")
+
+    def test_awaiting_operator_archive_blocks_member_removal(self):
+        self.assert_blocking_archive_keeps_members("awaiting_operator")
+
+    def test_archived_status_blocks_member_removal(self):
+        self.assert_blocking_archive_keeps_members("archived")
+
+    def test_failed_archive_does_not_block_reconciliation(self):
+        self.remember(-1002, 1002, 1)
+        self.remember(-1002, 10, 2)
+        self.bind_coordination()
+        self.remember(-1001, 1002, 3)
+        self.remember(-1001, 10, 4)
+        self.drop_member()
+        event_id = str(uuid4())
+        self.mark_archived(event_id, -1002, status="failed")
+        self.assertFalse(self.store.archive_blocks_joins(-1002))
+        rows = self.reconciler.reconcile()
+        territory = [row for row in rows if row["telegram_chat_id"] == -1002]
+        coordination = [row for row in rows if row["telegram_chat_id"] == -1001]
+        self.assertEqual(len(territory), 1)
+        self.assertEqual(territory[0]["telegram_user_id"], 1002)
+        self.assertEqual(territory[0]["action"], "revoke")
+        self.assertEqual(territory[0]["allowed"], 0)
+        self.assertEqual(territory[0]["status"], "succeeded")
+        self.assertEqual(coordination[0]["telegram_user_id"], 1002)
+        self.assertEqual(coordination[0]["action"], "protect")
+        self.assertEqual(coordination[0]["status"], "succeeded")
+        self.assertEqual(self.user_ids_for("banChatMember"), [1002])
+        self.assertEqual(self.user_ids_for("unbanChatMember"), [1002])
+        self.assertIn(10, self.store.list_known_members(-1002))
+        self.assertIn(1002, self.store.list_known_members(-1001))
+        self.assertEqual(self.store.get_chat_archive(event_id)["status"], "failed")
 
     def test_missing_archive_row_is_not_treated_as_archived(self):
         self.remember(-1002, 1002, 1)

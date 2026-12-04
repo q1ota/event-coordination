@@ -159,9 +159,16 @@ def cmd_resolve_report_delivery(args, config):
     action = "confirm" if args.confirm else "retry"
     row = _delivery(args, config).resolve(args.event_id, action=action)
     if action == "confirm":
-        print(f"Доставка {row['event_id']} подтверждена оператором, повторной отправки не будет.")
+        print(
+            f"Доставка {row['event_id']} отмечена успешной вручную. "
+            "Bot API не вызывался: наличие сообщения в координационном чате не проверено."
+        )
     else:
-        print(f"Доставка {row['event_id']} разрешена к безопасной повторной отправке.")
+        print(
+            f"Доставка {row['event_id']} разрешена к повторной отправке незавершённых частей. "
+            "Telegram не гарантирует идемпотентность: если предыдущий запрос уже принят, "
+            "повтор может создать дубль. Перед --retry проверьте координационный чат."
+        )
     return 0
 
 
@@ -220,8 +227,8 @@ def build_parser():
     resolve_choice = resolve_delivery.add_mutually_exclusive_group(required=True)
     resolve_choice.add_argument(
         "--retry", action="store_true",
-        help="Retry unfinished parts; confirmed photos are not resent. May duplicate a message "
-             "if Telegram already accepted the previous request",
+        help="Retry unfinished parts; confirmed photos are not resent. Telegram has no "
+             "idempotency: a retry may duplicate a message. Check the coordination chat first",
     )
     resolve_choice.add_argument(
         "--confirm", action="store_true",

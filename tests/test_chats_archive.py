@@ -10,7 +10,7 @@ from event_coordination.bot.model import Chat, Reply
 from event_coordination.bot.storage import BotStore
 from event_coordination.bot.telegram import TelegramClient, TelegramError, deliver_update, poll, private_update
 from event_coordination.chats.__main__ import main
-from event_coordination.chats.archive import ArchiveService, utc_stamp
+from event_coordination.chats.archive import CLOSED_PERMISSIONS, ArchiveService, utc_stamp
 from event_coordination.chats.directory import BoundChatDirectory
 from event_coordination.chats.join_requests import JoinRequestHandler
 from event_coordination.chats.reminders import chain_ticks
@@ -286,13 +286,118 @@ class ChatArchiveTest(TestCase):
         self.assertIsNone(directory.join_url(1002, chat))
         self.assertNotIn("createChatInviteLink", self.methods())
 
-    def test_already_invalid_invite_is_treated_as_revoked(self):
-        self.store.record_invite_link(EVENT_CHAT, "https://t.me/+old")
+    def test_successful_invite_revoke_and_join_decline(self):
+        self.store.record_invite_link(EVENT_CHAT, "https://t.me/+stored")
+        self.store.begin_join_request(
+            update_id=21, telegram_chat_id=EVENT_CHAT, telegram_user_id=1003,
+            allowed=True, decision="approve",
+        )
         self.complete_and_deliver()
-        self.client.fail(TelegramError(400))
         row = self.service.run()[0]
         self.assertEqual(row["status"], "archived")
         self.assertTrue(row["invites_revoked"])
+        self.assertTrue(row["pending_requests_processed"])
+        self.assertTrue(self.service.get(self.event_id).chat_archived)
+        self.assertIn("revokeChatInviteLink", self.methods())
+        self.assertIn("declineChatJoinRequest", self.methods())
+
+    def test_already_invalid_invite_is_treated_as_revoked(self):
+        self.store.record_invite_link(EVENT_CHAT, "https://t.me/+old")
+        self.complete_and_deliver()
+        self.client.results["revokeChatInviteLink"] = TelegramError(
+            400, description="Bad Request: INVITE_HASH_EXPIRED",
+        )
+        row = self.service.run()[0]
+        self.assertEqual(row["status"], "archived")
+        self.assertTrue(row["invites_revoked"])
+        self.assertTrue(self.service.get(self.event_id).chat_archived)
+
+    def test_already_gone_join_request_is_treated_as_processed(self):
+        self.store.begin_join_request(
+            update_id=21, telegram_chat_id=EVENT_CHAT, telegram_user_id=1003,
+            allowed=True, decision="approve",
+        )
+        self.complete_and_deliver()
+        self.client.results["declineChatJoinRequest"] = TelegramError(
+            400, description="Bad Request: HIDE_REQUESTER_MISSING",
+        )
+        row = self.service.run()[0]
+        self.assertEqual(row["status"], "archived")
+        self.assertTrue(row["pending_requests_processed"])
+        self.assertTrue(self.service.get(self.event_id).chat_archived)
+
+    def test_unknown_http_400_on_invite_revoke_is_not_archived(self):
+        self.store.record_invite_link(EVENT_CHAT, "https://t.me/+old")
+        self.complete_and_deliver()
+        self.client.results["revokeChatInviteLink"] = TelegramError(
+            400, description="Bad Request: unexpected",
+        )
+        row = self.service.run()[0]
+        self.assertEqual(row["status"], "awaiting_operator")
+        self.assertFalse(row["invites_revoked"])
+        self.assertFalse(self.service.get(self.event_id).chat_archived)
+        self.assertNotIn("setChatPermissions", self.methods())
+
+    def test_unknown_http_400_on_join_decline_is_not_archived(self):
+        self.store.begin_join_request(
+            update_id=21, telegram_chat_id=EVENT_CHAT, telegram_user_id=1003,
+            allowed=True, decision="approve",
+        )
+        self.complete_and_deliver()
+        self.client.results["declineChatJoinRequest"] = TelegramError(
+            400, description="Bad Request: mystery",
+        )
+        row = self.service.run()[0]
+        self.assertEqual(row["status"], "awaiting_operator")
+        self.assertTrue(row["invites_revoked"])
+        self.assertFalse(row["pending_requests_processed"])
+        self.assertFalse(self.service.get(self.event_id).chat_archived)
+        self.assertNotIn("setChatPermissions", self.methods())
+
+    def test_http_403_on_invite_revoke_awaits_operator(self):
+        self.store.record_invite_link(EVENT_CHAT, "https://t.me/+old")
+        self.complete_and_deliver()
+        self.client.results["revokeChatInviteLink"] = TelegramError(403)
+        row = self.service.run()[0]
+        self.assertEqual(row["status"], "awaiting_operator")
+        self.assertFalse(row["invites_revoked"])
+        self.assertFalse(self.service.get(self.event_id).chat_archived)
+
+    def test_http_403_on_join_decline_awaits_operator(self):
+        self.store.begin_join_request(
+            update_id=21, telegram_chat_id=EVENT_CHAT, telegram_user_id=1003,
+            allowed=True, decision="approve",
+        )
+        self.complete_and_deliver()
+        self.client.results["declineChatJoinRequest"] = TelegramError(403)
+        row = self.service.run()[0]
+        self.assertEqual(row["status"], "awaiting_operator")
+        self.assertTrue(row["invites_revoked"])
+        self.assertFalse(row["pending_requests_processed"])
+        self.assertFalse(self.service.get(self.event_id).chat_archived)
+
+    def test_unknown_invite_error_does_not_repeat_after_flagged_revoke(self):
+        self.store.record_invite_link(EVENT_CHAT, "https://t.me/+stored")
+        self.store.begin_join_request(
+            update_id=21, telegram_chat_id=EVENT_CHAT, telegram_user_id=1003,
+            allowed=True, decision="approve",
+        )
+        self.complete_and_deliver()
+        self.client.results["declineChatJoinRequest"] = TelegramError(
+            400, description="Bad Request: mystery",
+        )
+        first = self.service.run()[0]
+        self.assertEqual(first["status"], "awaiting_operator")
+        self.assertTrue(first["invites_revoked"])
+        self.assertFalse(first["pending_requests_processed"])
+        revoke_count = sum(name == "revokeChatInviteLink" for name in self.methods())
+        self.assertGreater(revoke_count, 0)
+        self.clock.value = datetime.fromisoformat(first["next_attempt_at"])
+        retried = self.make_service().run()[0]
+        self.assertEqual(retried["status"], "awaiting_operator")
+        self.assertTrue(retried["invites_revoked"])
+        self.assertEqual(sum(name == "revokeChatInviteLink" for name in self.methods()), revoke_count)
+        self.assertFalse(self.service.get(self.event_id).chat_archived)
 
     def test_missing_restrict_rights_wait_for_operator(self):
         self.complete_and_deliver()
@@ -426,12 +531,81 @@ class ChatArchiveTest(TestCase):
         self.client.results["getChat"] = {
             "type": "supergroup", "title": "Рабочий чат",
             "invite_link": "https://t.me/+primary",
-            "permissions": {"can_send_messages": False},
+            "permissions": dict(CLOSED_PERMISSIONS),
         }
         row = self.service.run()[0]
         self.assertEqual(row["status"], "archived")
         self.assertTrue(row["permissions_restricted"])
         self.assertTrue(self.service.get(self.event_id).chat_archived)
+
+    def test_chat_not_modified_partial_restrictions_are_not_success(self):
+        self.complete_and_deliver()
+        self.client.results["setChatPermissions"] = TelegramError(
+            400, description="Bad Request: CHAT_NOT_MODIFIED",
+        )
+        permissions = dict(CLOSED_PERMISSIONS)
+        permissions["can_invite_users"] = True
+        self.client.results["getChat"] = {
+            "type": "supergroup", "title": "Рабочий чат",
+            "invite_link": "https://t.me/+primary",
+            "permissions": permissions,
+        }
+        row = self.service.run()[0]
+        self.assertEqual(row["status"], "awaiting_operator")
+        self.assertFalse(row["permissions_restricted"])
+        self.assertFalse(self.service.get(self.event_id).chat_archived)
+
+    def test_chat_not_modified_missing_permissions_is_not_success(self):
+        self.complete_and_deliver()
+        self.client.results["setChatPermissions"] = TelegramError(
+            400, description="Bad Request: CHAT_NOT_MODIFIED",
+        )
+        self.client.results["getChat"] = {
+            "type": "supergroup", "title": "Рабочий чат",
+            "invite_link": "https://t.me/+primary",
+        }
+        row = self.service.run()[0]
+        self.assertEqual(row["status"], "awaiting_operator")
+        self.assertFalse(row["permissions_restricted"])
+        self.assertFalse(self.service.get(self.event_id).chat_archived)
+
+    def test_chat_not_modified_unexpected_permission_values_are_not_success(self):
+        self.complete_and_deliver()
+        self.client.results["setChatPermissions"] = TelegramError(
+            400, description="Bad Request: CHAT_NOT_MODIFIED",
+        )
+        permissions = dict(CLOSED_PERMISSIONS)
+        permissions["can_send_messages"] = 0
+        self.client.results["getChat"] = {
+            "type": "supergroup", "title": "Рабочий чат",
+            "invite_link": "https://t.me/+primary",
+            "permissions": permissions,
+        }
+        row = self.service.run()[0]
+        self.assertEqual(row["status"], "awaiting_operator")
+        self.assertFalse(row["permissions_restricted"])
+        self.assertFalse(self.service.get(self.event_id).chat_archived)
+
+    def test_chat_not_modified_unreadable_chat_is_not_success(self):
+        self.complete_and_deliver()
+        self.client.results["setChatPermissions"] = TelegramError(
+            400, description="Bad Request: CHAT_NOT_MODIFIED",
+        )
+
+        def get_chat_then_fail(method, params=None, *, timeout=15):
+            if method == "setChatPermissions":
+                self.client.calls.append((method, params or {}, timeout))
+                raise TelegramError(400, description="Bad Request: CHAT_NOT_MODIFIED")
+            if method == "getChat" and any(name == "setChatPermissions" for name, *_ in self.client.calls):
+                self.client.calls.append((method, params or {}, timeout))
+                raise TelegramError(400, description="Bad Request: chat unavailable")
+            return FakeTelegram.call(self.client, method, params, timeout=timeout)
+
+        self.client.call = get_chat_then_fail
+        row = self.service.run()[0]
+        self.assertEqual(row["status"], "awaiting_operator")
+        self.assertFalse(row["permissions_restricted"])
+        self.assertFalse(self.service.get(self.event_id).chat_archived)
 
     def test_unsupported_permissions_parameter_is_not_success(self):
         self.complete_and_deliver()
