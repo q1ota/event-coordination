@@ -22,7 +22,7 @@ class PrivacyTests(unittest.TestCase):
         self.addCleanup(folder.cleanup)
         self.path = Path(folder.name) / "identity.sqlite"
         self.repo = IdentityRepository(self.path, age_policy=AgePolicy())
-        self.policy = AdmissionPolicy(16, "v1", "v1", "v1")
+        self.policy = AdmissionPolicy(18, "v1", "v1", "v1")
         registration = RegistrationService(self.repo)
         registration.add_territory("kazan", "Tatarstan", "Kazan")
         registration.add_direction("culture", "Culture")

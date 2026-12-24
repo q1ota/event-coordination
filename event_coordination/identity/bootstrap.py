@@ -90,7 +90,7 @@ def main(argv=None) -> int:
     parser.add_argument("--personal-data-version", required=True)
     parser.add_argument("--parental-version", required=True)
     parser.add_argument("--minimum-age", type=int, default=12)
-    parser.add_argument("--parental-consent-age", type=int, default=16)
+    parser.add_argument("--parental-consent-age", type=int, default=18)
     parser.add_argument("--coordinator-minimum-age", type=int, default=18)
     parser.add_argument("--confirm-authorized", action="store_true", help="Confirm approved local operation")
     args = parser.parse_args(argv)
