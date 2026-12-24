@@ -43,7 +43,7 @@ class BotTest(TestCase):
         self.delivery = None
         self.reopen()
         actor = self.seed_profile(1, "Координатор")
-        policy = AdmissionPolicy(16, "demo-1", "demo-1", "demo-1")
+        policy = AdmissionPolicy(18, "demo-1", "demo-1", "demo-1")
         repository = IdentityRepository(self.folder / "identity.sqlite", age_policy=self.bot.ages)
         BootstrapService(repository, policy=policy).initialize(1, operator_ref="test", reason="Synthetic")
         self.assertEqual(self.bot.gateway.resolve_actor(1), actor)
