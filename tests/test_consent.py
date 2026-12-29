@@ -20,7 +20,7 @@ class ConsentTests(unittest.TestCase):
         folder = TemporaryDirectory()
         self.addCleanup(folder.cleanup)
         self.repo = IdentityRepository(Path(folder.name) / "identity.sqlite", age_policy=AgePolicy())
-        self.policy = AdmissionPolicy(16, "v1", "v1", "v1")
+        self.policy = AdmissionPolicy(18, "v1", "v1", "v1")
         self.registration = RegistrationService(self.repo)
         self.registration.add_territory("kazan", "Tatarstan", "Kazan")
         self.registration.add_direction("culture", "Culture")
@@ -45,7 +45,7 @@ class ConsentTests(unittest.TestCase):
         return user.user_id
 
     def publish_v2(self):
-        policy = AdmissionPolicy(16, "v2", "v1", "v1")
+        policy = AdmissionPolicy(18, "v2", "v1", "v1")
         ConsentService(self.repo, policy=policy).publish_policy(operator_ref="TEST")
         return policy
 

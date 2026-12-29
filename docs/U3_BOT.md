@@ -68,7 +68,7 @@ python -m event_coordination.identity.bootstrap --db data/u3-demo/identity.sqlit
 | `review_enabled` | Ручная очередь допуска | `false` |
 | `ages.minors_enabled` | Допуск несовершеннолетних | `false` |
 | `ages.minimum_age` | Минимальный возраст регистрации | `12` |
-| `ages.parental_consent_age` | Возраст, до которого нужно родительское согласие | `16` |
+| `ages.parental_consent_age` | Возраст, до которого нужно родительское согласие (не включая сам порог) | `18` |
 | `ages.coordinator_minimum_age` | Минимальный возраст координатора | `18` |
 | `draft_retention_days` | Срок черновиков диалога У3, целое `>= 1` | `30` |
 | `territories` / `directions` | Справочники регистрации | обязательны, хотя бы по одной записи |

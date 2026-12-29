@@ -34,7 +34,7 @@ def effective_age(row) -> int | None:
 @dataclass(frozen=True)
 class AgePolicy:
     minimum_age: int = 12
-    parental_consent_age: int = 16
+    parental_consent_age: int = 18
     coordinator_minimum_age: int = 18
     minors_enabled: bool = False
 

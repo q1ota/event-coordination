@@ -30,7 +30,7 @@ class BoundChatDirectoryTest(TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.repo = IdentityRepository(self.root / "identity.sqlite", age_policy=AgePolicy())
-        policy = AdmissionPolicy(16, "v1", "v1", "v1")
+        policy = AdmissionPolicy(18, "v1", "v1", "v1")
         registration = RegistrationService(self.repo)
         registration.add_territory("kazan", "Tatarstan", "Kazan")
         registration.add_direction("education", "Education")

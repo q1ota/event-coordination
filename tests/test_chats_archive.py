@@ -89,7 +89,7 @@ class ChatArchiveTest(TestCase):
         self.addCleanup(folder.cleanup)
         self.root = Path(folder.name)
         self.repo = IdentityRepository(self.root / "identity.sqlite", age_policy=AgePolicy())
-        policy = AdmissionPolicy(16, "v1", "v1", "v1")
+        policy = AdmissionPolicy(18, "v1", "v1", "v1")
         self.profiles = RegistrationService(self.repo)
         self.profiles.add_territory("kazan", "Tatarstan", "Kazan")
         self.profiles.add_direction("education", "Education")
