@@ -1,4 +1,6 @@
+import sqlite3
 
+from collections import Counter
 from secrets import token_urlsafe
 from uuid import uuid4
 
@@ -37,22 +39,44 @@ class Dialog:
         for label, action, *args in options:
             token = token_urlsafe(12)
             actions[token] = [action, *args]
-            buttons.append(Button(label[:60], token))
+
+            button_label = (
+                label
+                if action == "form_locality_choice"
+                else label[:60]
+            )
+
+            buttons.append(Button(button_label, token))
 
         self.state["actions"] = actions
-        return Reply(text, tuple(buttons), replace=replace)
+
+        return Reply(
+            text,
+            tuple(buttons),
+            replace=replace,
+        )
 
     def home(self, text=""):
         self.state.clear()
         return self.bot.enrollment.home(self, text)
 
-    def begin(self, name, context=None, *, values=None, review=False):
+    def begin(
+        self,
+        name,
+        context=None,
+        *,
+        values=None,
+        review=False,
+    ):
         fields = forms.FORMS.get(name, ())
         values = values or {}
 
         step = (
             len(fields)
-            if review and all(values.get(field.key) for field in fields)
+            if review and all(
+                values.get(field.key)
+                for field in fields
+            )
             else 0
         )
 
@@ -67,18 +91,83 @@ class Dialog:
         return self.show_form()
 
     def field_choices(self, field):
-        return forms.choices(field, *self.bot.catalogs(field))
+        return forms.choices(
+            field,
+            *self.bot.catalogs(field),
+        )
 
     @staticmethod
-    def locality_label(item):
-        district = item.get("district")
-        district_text = f", {district} район" if district else ""
+    def locality_display_name(item, results):
+        name = item["name"]
 
-        return (
-            f"{item['name']} ({item['locality_type']}), "
-            f"регион {item['region_code']}"
-            f"{district_text}, КЛАДР {item['code']}"
+        same_region = [
+            other
+            for other in results
+            if (
+                forms.normalized(other["name"])
+                == forms.normalized(name)
+                and other["region_code"]
+                == item["region_code"]
+            )
+        ]
+
+        if len(same_region) <= 1:
+            return name
+
+        district = item.get("district")
+
+        if district:
+            district_label = district
+
+            if not district_label.casefold().endswith("район"):
+                district_label += " район"
+
+            name += f", {district_label}"
+
+        same_district = [
+            other
+            for other in same_region
+            if other.get("district") == district
+        ]
+
+        if len(same_district) > 1:
+            locality_type = item.get("locality_type", "")
+
+            if locality_type:
+                name += f" ({locality_type})"
+
+        return name
+
+    def locality_label(self, item, results):
+        locality = self.locality_display_name(
+            item,
+            results,
         )
+
+        region = item.get("region_name", "")
+
+        return f"{locality}, {region}"
+
+    def locality_options(self, results):
+        items = [
+            (
+                self.locality_label(item, results),
+                item["code"],
+            )
+            for item in results
+            if item.get("region_name")
+        ]
+
+        counts = Counter(
+            forms.normalized(label)
+            for label, _ in items
+        )
+
+        return [
+            (label, code)
+            for label, code in items
+            if counts[forms.normalized(label)] == 1
+        ]
 
     def locality_buttons(self, form):
         results = form.get("locality_results", [])
@@ -86,15 +175,17 @@ class Dialog:
         if not results:
             return []
 
+        items = self.locality_options(results)
+
         offset = form.get("choice_offset", 0)
 
         buttons = [
             (
-                self.locality_label(item),
+                label,
                 "form_locality_choice",
-                item["code"],
+                code,
             )
-            for item in results[
+            for label, code in items[
                 offset:offset + CHOICES_PER_PAGE
             ]
         ]
@@ -108,7 +199,7 @@ class Dialog:
                 )
             )
 
-        if offset + CHOICES_PER_PAGE < len(results):
+        if offset + CHOICES_PER_PAGE < len(items):
             buttons.append(
                 (
                     "Ещё варианты",
@@ -123,18 +214,35 @@ class Dialog:
         if not entries:
             return []
 
-        offset = form.get("choice_offset", 0)
         selected = form["values"].get(field.key, [])
         items = list(entries.items())
 
+        if field.key in (
+            "interests",
+            "help_types",
+            "direction_id",
+        ):
+            return [
+                (
+                    (
+                        "✓ "
+                        if (
+                            field.key in forms.MULTI_FIELDS
+                            and key in selected
+                        )
+                        else ""
+                    ) + label,
+                    "form_choice",
+                    key,
+                )
+                for key, label in items
+            ]
+
+        offset = form.get("choice_offset", 0)
+
         buttons = [
             (
-                (
-                    "✓ "
-                    if field.key in forms.MULTI_FIELDS
-                    and key in selected
-                    else ""
-                ) + label,
+                label,
                 "form_choice",
                 key,
             )
@@ -165,11 +273,13 @@ class Dialog:
 
     def show_form(self, notice="", *, replace=False):
         form = self.state["form"]
+
         self.bot.check_form(self, form)
 
         fields = forms.FORMS.get(form["name"], ())
         step = form["step"]
         values = form["values"]
+
         registration = form["name"] == "registration"
 
         options = []
@@ -182,7 +292,9 @@ class Dialog:
                 else "Проверьте данные перед подтверждением."
             )
 
-            lines = [form["context"].get("summary", title)]
+            lines = [
+                form["context"].get("summary", title)
+            ]
 
             for field in fields:
                 shown = forms.display(
@@ -190,7 +302,10 @@ class Dialog:
                     values[field.key],
                     self.field_choices(field),
                 )
-                lines.append(f"{field.label} — {shown}")
+
+                lines.append(
+                    f"{field.label} — {shown}"
+                )
 
             text = lines[0] + (
                 "\n\n" + "\n".join(lines[1:])
@@ -198,17 +313,26 @@ class Dialog:
                 else ""
             )
 
-            options.append(("Подтвердить", "form_submit"))
+            options.append(
+                ("Подтвердить", "form_submit")
+            )
 
             if registration:
                 options.extend(
-                    (label, "form_review_edit", index)
-                    for index, label in enumerate(REGISTRATION_EDITS)
+                    (
+                        label,
+                        "form_review_edit",
+                        index,
+                    )
+                    for index, label in enumerate(
+                        REGISTRATION_EDITS
+                    )
                 )
 
         else:
             field = fields[step]
             entries = self.field_choices(field)
+
             text = field.question
 
             if registration:
@@ -222,44 +346,84 @@ class Dialog:
                     f"Анкета · шаг {step + 1} из {len(fields)}\n\n"
                     if registration
                     else ""
-                ) + (
-                    "Выберите регион и населённый пункт.\n"
-                    "Введите название населённого пункта России, "
-                    "например Нижнекамск или Актаныш."
                 )
 
-                results = form.get("locality_results", [])
+                results = form.get(
+                    "locality_results",
+                    [],
+                )
 
                 if results:
                     text += (
-                        "\n\nНайденные варианты. "
-                        "Выберите нужный населённый пункт:"
+                        "Выберите населённый пункт."
                     )
-                    options.extend(self.locality_buttons(form))
+
+                    items = self.locality_options(results)
+
+                    options.extend(
+                        self.locality_buttons(form)
+                    )
+
+                    if len(items) < len(results):
+                        text += (
+                            "\n\nНекоторые одноимённые населённые "
+                            "пункты невозможно однозначно различить "
+                            "по данным справочника."
+                        )
+
+                    if len(results) == LOCALITY_SEARCH_LIMIT:
+                        text += (
+                            "\n\nПоказаны варианты из первых "
+                            f"{LOCALITY_SEARCH_LIMIT} результатов."
+                        )
+
+                    text += (
+                        "\n\nДля нового поиска введите "
+                        "другое название."
+                    )
+
+                else:
+                    text += (
+                        "Введите название населённого пункта."
+                    )
 
             else:
                 options.extend(
-                    self.choice_buttons(form, field, entries)
+                    self.choice_buttons(
+                        form,
+                        field,
+                        entries,
+                    )
                 )
 
             value = values.get(field.key)
 
             if value:
-                shown = forms.display(field, value, entries)
+                shown = forms.display(
+                    field,
+                    value,
+                    entries,
+                )
 
                 if field.key == "photos":
                     text += (
                         f"\n\nПрикреплено фото: {len(value)}."
                     )
+
                     options.append(
-                        ("Убрать последнее фото", "form_remove_photo")
+                        (
+                            "Убрать последнее фото",
+                            "form_remove_photo",
+                        )
                     )
 
                 elif field.key in forms.MULTI_FIELDS:
                     text += f"\n\nВыбрано — {shown}"
 
                 else:
-                    text += f"\n\nТекущий ответ — {shown}"
+                    text += (
+                        f"\n\nТекущий ответ — {shown}"
+                    )
 
             if (
                 field.key in forms.CATALOG_FIELDS
@@ -274,7 +438,9 @@ class Dialog:
             if field.key == "photos":
                 options.append(
                     (
-                        "Далее" if value else "Без фотографий",
+                        "Далее"
+                        if value
+                        else "Без фотографий",
                         "form_next",
                     )
                 )
@@ -290,9 +456,18 @@ class Dialog:
                 )
 
         if step or "review_edit" in form:
-            options.append(("Назад", "form_back"))
+            options.append(
+                ("Назад", "form_back")
+            )
 
-        options.append(("Отменить", "cancel"))
+        options.append(
+            (
+                "Отменить заполнение анкеты"
+                if registration
+                else "Отменить",
+                "cancel",
+            )
+        )
 
         return self.screen(
             prefix + text,
@@ -313,6 +488,7 @@ class Dialog:
 
     def form_action(self, action, *args):
         form = self.state["form"]
+
         self.bot.check_form(self, form)
 
         fields = forms.FORMS.get(form["name"], ())
@@ -327,18 +503,31 @@ class Dialog:
 
             if "review_edit" in form:
                 field = fields[form["step"]]
-                values[field.key] = form.pop("review_edit")
+
+                values[field.key] = form.pop(
+                    "review_edit"
+                )
+
                 form["step"] = len(fields)
+
             else:
                 form["step"] -= 1
 
         elif action == "form_review_edit":
             step, = args
+
+            form.pop("choice_offset", None)
+            form.pop("locality_results", None)
+
             form["step"] = step
-            form["review_edit"] = values[fields[step].key]
+
+            form["review_edit"] = values[
+                fields[step].key
+            ]
 
         elif action == "form_choice_page":
             form["choice_offset"], = args
+
             return self.show_form(replace=True)
 
         elif action == "form_locality_choice":
@@ -346,47 +535,71 @@ class Dialog:
 
             if field.key != "territory_id":
                 raise forms.FormInputError(
-                    "Выбор населённого пункта сейчас недоступен."
+                    "Выбор населённого пункта "
+                    "сейчас недоступен."
                 )
 
             code, = args
 
+            results = form.get(
+                "locality_results",
+                [],
+            )
+
+            available_codes = {
+                item_code
+                for _, item_code
+                in self.locality_options(results)
+            }
+
             selected = next(
                 (
                     item
-                    for item in form.get("locality_results", [])
+                    for item in results
                     if item["code"] == code
+                    and code in available_codes
                 ),
                 None,
             )
 
             if selected is None:
+                form.pop("locality_results", None)
+                form.pop("choice_offset", None)
+
                 raise forms.FormInputError(
-                    "Этот вариант устарел. "
-                    "Введите название населённого пункта заново."
+                    "Этот вариант недоступен. "
+                    "Введите название населённого "
+                    "пункта заново."
+                )
+
+            region = selected.get("region_name")
+
+            if not region:
+                raise forms.FormInputError(
+                    "Не удалось определить регион."
                 )
 
             territory_id = self.bot.gateway.ensure_locality(
                 code=selected["code"],
-                region=f"Регион {selected['region_code']}",
-                locality=(
-                    f"{selected['name']} "
-                    f"({selected['locality_type']}, "
-                    f"{selected['district'] + ' район, ' if selected['district'] else ''}"
-                    f"КЛАДР {selected['code']})"
+                region=region,
+                locality=self.locality_display_name(
+                    selected,
+                    results,
                 ),
             )
 
             values[field.key] = territory_id
+
             self.advance(form, fields)
 
         elif action == "form_choice":
             field = fields[form["step"]]
+
             key, = args
 
             if field.key == "territory_id":
                 raise forms.FormInputError(
-                    "Введите название населённого пункта для поиска."
+                    "Введите название населённого пункта."
                 )
 
             if key not in self.field_choices(field):
@@ -396,10 +609,17 @@ class Dialog:
                 )
 
             if field.key in forms.MULTI_FIELDS:
-                selected = values.get(field.key, [])
+                selected = values.get(
+                    field.key,
+                    [],
+                )
 
                 values[field.key] = (
-                    [item for item in selected if item != key]
+                    [
+                        item
+                        for item in selected
+                        if item != key
+                    ]
                     if key in selected
                     else [*selected, key]
                 )
@@ -407,6 +627,7 @@ class Dialog:
                 return self.show_form(replace=True)
 
             values[field.key] = key
+
             self.advance(form, fields)
 
         elif action == "form_next":
@@ -429,6 +650,7 @@ class Dialog:
 
     def form_input(self):
         form = self.state["form"]
+
         self.bot.check_form(self, form)
 
         fields = forms.FORMS.get(form["name"], ())
@@ -444,12 +666,25 @@ class Dialog:
         if field.key == "territory_id":
             name = self.incoming.text.strip()
 
+            form.pop("locality_results", None)
+            form.pop("choice_offset", None)
+
             if not name:
                 raise forms.FormInputError(
                     "Введите название населённого пункта."
                 )
 
-            entries = self.field_choices(field)
+            if len(name) > 200:
+                raise forms.FormInputError(
+                    "Слишком длинное название."
+                )
+
+            entries = {
+                key: label
+                for key, label
+                in self.field_choices(field).items()
+                if not key.startswith("kladr:")
+            }
 
             existing = forms.find_choice(
                 name,
@@ -459,21 +694,25 @@ class Dialog:
 
             if existing is not None:
                 form["values"][field.key] = existing
+
                 self.advance(form, fields)
+
                 return self.show_form()
 
-            if len(name) > 200:
-                raise forms.FormInputError(
-                    "Слишком длинное название."
+            try:
+                results = search_localities(
+                    name,
+                    limit=LOCALITY_SEARCH_LIMIT,
                 )
 
-            results = search_localities(
-                name,
-                limit=LOCALITY_SEARCH_LIMIT,
-            )
+            except (FileNotFoundError, sqlite3.Error):
+                raise forms.FormInputError(
+                    "Справочник населённых пунктов "
+                    "временно недоступен. "
+                    "Попробуйте позже."
+                ) from None
 
             if not results:
-                form.pop("locality_results", None)
                 raise forms.FormInputError(
                     "Населённый пункт не найден. "
                     "Проверьте название и попробуйте ещё раз."
@@ -482,19 +721,15 @@ class Dialog:
             form["locality_results"] = results
             form["choice_offset"] = 0
 
-            return self.show_form(
-                f"По запросу «{name}» найдено "
-                f"{len(results)} вариантов"
-                + (
-                    " (показаны первые 100)."
-                    if len(results) == LOCALITY_SEARCH_LIMIT
-                    else "."
-                )
-            )
+            return self.show_form()
 
         if field.key == "photos":
             photo = self.incoming.photo
-            photos = form["values"].setdefault("photos", [])
+
+            photos = form["values"].setdefault(
+                "photos",
+                [],
+            )
 
             if not photo or len(photos) >= 5:
                 return self.show_form(
@@ -513,7 +748,10 @@ class Dialog:
             )
 
             if form["name"] == "join_code":
-                actor = self.bot.gateway.resolve_actor(self.sender)
+                actor = self.bot.gateway.resolve_actor(
+                    self.sender
+                )
+
                 return self.bot.work.join_screen(
                     self,
                     actor,
