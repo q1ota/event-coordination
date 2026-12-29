@@ -72,6 +72,43 @@ class IdentityGateway:
                 {row["id"]: row["name"] for row in directions},
             )
 
+
+    def ensure_locality(self, code: str, region: str, locality: str) -> str:
+        """Register a selected KLADR locality."""
+        if (
+            not isinstance(code, str)
+            or len(code) != 13
+            or not code.isascii()
+            or not code.isdigit()
+            or not isinstance(region, str)
+            or not region.strip()
+            or not isinstance(locality, str)
+            or not locality.strip()
+        ):
+            raise ValueError("Invalid locality data")
+
+        territory_id = f"kladr:{code}"
+        region = region.strip()
+        locality = locality.strip()
+
+        with self._repository.transaction(write=True) as db:
+            existing = db.execute(
+                "SELECT region, locality FROM territories WHERE id = ?",
+                (territory_id,),
+            ).fetchone()
+
+            if existing is not None:
+                if existing["region"] != region or existing["locality"] != locality:
+                    raise ValueError("Existing KLADR territory has different details")
+                return territory_id
+
+            db.execute(
+                "INSERT INTO territories (id, region, locality) VALUES (?, ?, ?)",
+                (territory_id, region, locality),
+            )
+
+        return territory_id
+
     def missing_my_consents(self, sender_id: int, /) -> tuple[str, ...]:
         user_id = self._own_id(sender_id)
         with self._repository.transaction() as db:
